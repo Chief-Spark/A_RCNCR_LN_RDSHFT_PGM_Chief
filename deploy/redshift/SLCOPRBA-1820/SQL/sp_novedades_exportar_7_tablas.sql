@@ -81,8 +81,9 @@
 --   salida -- un FULL periodico que reconcilie, o un tombstone en el CTL -- es
 --   decision del equipo que consume el bucket.
 --
--- pk = tipo_identificacion || '#' || numero_identificacion  (nunca vacio).
--- sk = segun tabla (GUIA seccion 3). Filas sin tipo/numero se EXCLUYEN.
+-- pk = 'SUJ#' || tipo || '#' || numero, con el documento de mat_info_basica.
+-- sk = segun el HLD (ver bloque LLAVES en el paso 4). Filas sin tipo/numero
+-- se EXCLUYEN.
 -- ============================================================
 
 CREATE OR REPLACE PROCEDURE bdm_datos.sp_novedades_exportar_7_tablas(
@@ -330,12 +331,25 @@ BEGIN
   --   + COALESCE: ninguna fila se cae, el conteo y el CSV (columnas y orden,
   --   que son contrato del COPY a Bureau) no cambian; solo cambia el valor de
   --   la columna pk, que Bureau no usa.
+  -- LLAVES SEGUN EL HLD "Reconocer Master Cloud - Consumo en linea"
+  --   (modelo single-table): pk = SUJ#<tipo>#<numero>; sk = <DOMINIO>#...
+  --   con los numeros de orden con ceros a la izquierda para que DynamoDB
+  --   devuelva el orden de presentacion. Al final del sk va siempre un id
+  --   estable para que dos filas distintas nunca compartan llave.
+  --     INFO_BASICA#
+  --     UBICACION#<PN|PJ>#<orden 5>#<id>
+  --     ACT_ECONOMICA#<ciiu>#<version>
+  --     UBIC_AGREGADA#<PN|PJ>#<orden 5>#<dane>#<ciudad>#<depto>#<dato>
+  --     CONTACTABILIDAD#<cod_dw_ubic>#<id>
+  --     PUNTO_INTERES#<id>#<ubicacion_id>
+  --     MOVILIDAD#<fecha YYYYMMDD>#<id>
+  --   PJ = tipo de documento NIT; el resto PN.
   -- d4 mat_info_basica (1 fila por persona) ------------------
   v_tabla := 'mat_info_basica';
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_info_basica;
   CREATE TABLE bdm_tempo.stg_nov_export_mat_info_basica AS
-  SELECT b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR AS pk,
-         'INFO_BASICA'::VARCHAR AS sk,
+  SELECT 'SUJ#' || b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR AS pk,
+         'INFO_BASICA#'::VARCHAR AS sk,
          b.*
   FROM bdm_datos.mat_info_basica b
   WHERE b.tipo_identificacion IS NOT NULL AND b.numero_identificacion IS NOT NULL
@@ -353,9 +367,10 @@ BEGIN
   v_tabla := 'mat_info_ubicacion';
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_info_ubicacion;
   CREATE TABLE bdm_tempo.stg_nov_export_mat_info_ubicacion AS
-  SELECT COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
+  SELECT 'SUJ#' || COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
                   u.tipo_identificacion || '#' || u.numero_identificacion::VARCHAR) AS pk,
-         'UBICACION#' || u.id::VARCHAR AS sk,
+         'UBICACION#' || CASE WHEN COALESCE(b.tipo_identificacion, u.tipo_identificacion) = 'NIT' THEN 'PJ' ELSE 'PN' END || '#'
+           || LPAD(COALESCE(u.orden, 0)::VARCHAR, 5, '0') || '#' || u.id::VARCHAR AS sk,
          u.*
   FROM bdm_datos.mat_info_ubicacion u
   LEFT JOIN bdm_datos.mat_info_basica b ON b.id = u.info_basica
@@ -374,9 +389,9 @@ BEGIN
   v_tabla := 'mat_info_actividad_economica';
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_info_acteco;
   CREATE TABLE bdm_tempo.stg_nov_export_mat_info_acteco AS
-  SELECT COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
+  SELECT 'SUJ#' || COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
                   a.tipo_identificacion || '#' || a.numero_identificacion::VARCHAR) AS pk,
-         'ACTIVIDAD#' || COALESCE(a.ciiu::VARCHAR, '') AS sk,
+         'ACT_ECONOMICA#' || COALESCE(a.ciiu::VARCHAR, '') || '#' || COALESCE(a.version::VARCHAR, '') AS sk,
          a.*
   FROM bdm_datos.mat_info_actividad_economica a
   LEFT JOIN bdm_datos.mat_info_basica b ON b.id = a.info_basica_id
@@ -398,9 +413,11 @@ BEGIN
   v_tabla := 'mat_ubicacion_agregada';
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_ubi_agregada;
   CREATE TABLE bdm_tempo.stg_nov_export_mat_ubi_agregada AS
-  SELECT COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
+  SELECT 'SUJ#' || COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
                   ag.tipo_identificacion || '#' || ag.numero_identificacion::VARCHAR) AS pk,
-         'UBIC_AGREGADA#' || COALESCE(ag.ubicacion_codigodane, '') || '#'
+         'UBIC_AGREGADA#' || CASE WHEN COALESCE(b.tipo_identificacion, ag.tipo_identificacion) = 'NIT' THEN 'PJ' ELSE 'PN' END || '#'
+           || LPAD(COALESCE(ag.ubicacion_orden, 0)::VARCHAR, 5, '0') || '#'
+           || COALESCE(ag.ubicacion_codigodane, '') || '#'
            || COALESCE(ag.ubicacion_ciudad, '') || '#'
            || COALESCE(ag.ubicacion_departamento, '') || '#'
            || COALESCE(ag.ubicacion_dato, '') AS sk,
@@ -424,9 +441,9 @@ BEGIN
   v_tabla := 'mat_info_contactabilidad';
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_info_contact;
   CREATE TABLE bdm_tempo.stg_nov_export_mat_info_contact AS
-  SELECT COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
+  SELECT 'SUJ#' || COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
                   u.tipo_identificacion || '#' || u.numero_identificacion::VARCHAR) AS pk,
-         'CONTACTABILIDAD#' || c.ubicacion_id::VARCHAR AS sk,
+         'CONTACTABILIDAD#' || COALESCE(u.cod_dw_ubic::VARCHAR, '') || '#' || c.id::VARCHAR AS sk,
          u.tipo_identificacion,
          u.numero_identificacion,
          c.*
@@ -451,9 +468,9 @@ BEGIN
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_info_pi;
   CREATE TABLE bdm_tempo.stg_nov_export_mat_info_pi AS
   SELECT DISTINCT
-         COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
+         'SUJ#' || COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
                   u.tipo_identificacion || '#' || u.numero_identificacion::VARCHAR) AS pk,
-         'PUNTO_INTERES#' || p.ubicacion_id::VARCHAR || '#' || p.id::VARCHAR AS sk,
+         'PUNTO_INTERES#' || p.id::VARCHAR || '#' || p.ubicacion_id::VARCHAR AS sk,
          u.tipo_identificacion,
          u.numero_identificacion,
          p.*
@@ -475,9 +492,9 @@ BEGIN
   v_tabla := 'mat_info_movilidad';
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_info_movilidad;
   CREATE TABLE bdm_tempo.stg_nov_export_mat_info_movilidad AS
-  SELECT COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
+  SELECT 'SUJ#' || COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
                   m.tipo_identificacion || '#' || m.numero_identificacion::VARCHAR) AS pk,
-         'MOVILIDAD#' || m.id::VARCHAR AS sk,
+         'MOVILIDAD#' || COALESCE(TO_CHAR(m.fecha, 'YYYYMMDD'), '00000000') || '#' || m.id::VARCHAR AS sk,
          m.*
   FROM bdm_datos.mat_info_movilidad m
   LEFT JOIN bdm_datos.mat_info_basica b ON b.id = m.info_basica_id
