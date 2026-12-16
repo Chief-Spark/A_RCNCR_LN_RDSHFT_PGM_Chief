@@ -340,7 +340,7 @@ BEGIN
   --     UBICACION#<PN|PJ>#<orden 5>#<id>
   --     ACT_ECONOMICA#<ciiu>#<version>
   --     UBIC_AGREGADA#<PN|PJ>#<orden 5>#<dane>#<ciudad>#<depto>#<dato>
-  --     CONTACTABILIDAD#<cod_dw_ubic>#<id>
+  --     CONTACTABILIDAD#<cod_dw_ubic>#<ubicacion_id>
   --     PUNTO_INTERES#<id>#<ubicacion_id>
   --     MOVILIDAD#<fecha YYYYMMDD>#<id>
   --   PJ = tipo de documento NIT; el resto PN.
@@ -437,13 +437,16 @@ BEGIN
 
   -- d5 mat_info_contactabilidad (N, cruce 1 a 1 con d1) ------
   --   tipo/numero vienen del cruce con d1 (van tras el sk). De su llave
-  --   (id, sector, ubicacion_id) solo se usa ubicacion_id.
+  --   (id, sector, ubicacion_id) solo se usa ubicacion_id: c.id llega NULO
+  --   desde Novedades y dejaba el sk NULO (el S3 Import rechazo el dominio
+  --   entero con "Missing the key sk"). ubicacion_id es 1 a 1 con la fila y
+  --   es la llave del MERGE en Bureau.
   v_tabla := 'mat_info_contactabilidad';
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_info_contact;
   CREATE TABLE bdm_tempo.stg_nov_export_mat_info_contact AS
   SELECT 'SUJ#' || COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
                   u.tipo_identificacion || '#' || u.numero_identificacion::VARCHAR) AS pk,
-         'CONTACTABILIDAD#' || COALESCE(u.cod_dw_ubic::VARCHAR, '') || '#' || c.id::VARCHAR AS sk,
+         'CONTACTABILIDAD#' || COALESCE(u.cod_dw_ubic::VARCHAR, '') || '#' || c.ubicacion_id::VARCHAR AS sk,
          u.tipo_identificacion,
          u.numero_identificacion,
          c.*
