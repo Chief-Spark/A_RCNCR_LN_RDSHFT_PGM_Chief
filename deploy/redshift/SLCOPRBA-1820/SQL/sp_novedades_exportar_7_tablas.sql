@@ -344,6 +344,17 @@ BEGIN
   --     PUNTO_INTERES#<id>#<ubicacion_id>
   --     MOVILIDAD#<fecha YYYYMMDD>#<id>
   --   PJ = tipo de documento NIT; el resto PN.
+  -- DELTA POR PERSONA (decision 16-dic, mantener llaves del HLD): el orden va
+  --   en el sk, asi que si cambia el orden de una ubicacion cambia su llave.
+  --   Por eso en DELTA cada dominio con varias filas por persona (ubicacion,
+  --   actividad, agregada, contactabilidad, punto de interes) exporta TODAS
+  --   las filas de las personas que tuvieron algun cambio, y el Glue reemplaza
+  --   el dominio completo de esa persona (borra lo que ya no viene). Info
+  --   basica es una sola fila; movilidad es de eventos con sk estable
+  --   (fecha + id) y no se reemplaza. El filtro sigue mirando la tabla HIJA
+  --   para contactabilidad y punto de interes. Limite conocido: una persona
+  --   que se queda SIN filas en un dominio no aparece en el DELTA y conserva
+  --   sus items viejos hasta el siguiente FULL.
   -- d4 mat_info_basica (1 fila por persona) ------------------
   v_tabla := 'mat_info_basica';
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_info_basica;
@@ -375,7 +386,9 @@ BEGIN
   FROM bdm_datos.mat_info_ubicacion u
   LEFT JOIN bdm_datos.mat_info_basica b ON b.id = u.info_basica
   WHERE u.tipo_identificacion IS NOT NULL AND u.numero_identificacion IS NOT NULL
-    AND (v_modo_efectivo = 'FULL' OR u.fecha_actualizacion > v_wm_anterior);
+    AND (v_modo_efectivo = 'FULL' OR u.info_basica IN (
+          SELECT x.info_basica FROM bdm_datos.mat_info_ubicacion x
+          WHERE x.fecha_actualizacion > v_wm_anterior));
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_ubicacion;
   v_total := v_total + v_conteo;
   CALL bdm_datos.sp_novedades_unload_una(
@@ -396,7 +409,9 @@ BEGIN
   FROM bdm_datos.mat_info_actividad_economica a
   LEFT JOIN bdm_datos.mat_info_basica b ON b.id = a.info_basica_id
   WHERE a.tipo_identificacion IS NOT NULL AND a.numero_identificacion IS NOT NULL
-    AND (v_modo_efectivo = 'FULL' OR a.fecha_actualizacion > v_wm_anterior);
+    AND (v_modo_efectivo = 'FULL' OR a.info_basica_id IN (
+          SELECT x.info_basica_id FROM bdm_datos.mat_info_actividad_economica x
+          WHERE x.fecha_actualizacion > v_wm_anterior));
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_acteco;
   v_total := v_total + v_conteo;
   CALL bdm_datos.sp_novedades_unload_una(
@@ -425,7 +440,9 @@ BEGIN
   FROM bdm_datos.mat_ubicacion_agregada ag
   LEFT JOIN bdm_datos.mat_info_basica b ON b.id = ag.info_basica
   WHERE ag.tipo_identificacion IS NOT NULL AND ag.numero_identificacion IS NOT NULL
-    AND (v_modo_efectivo = 'FULL' OR ag.fecha_actualizacion > v_wm_anterior);
+    AND (v_modo_efectivo = 'FULL' OR ag.info_basica IN (
+          SELECT x.info_basica FROM bdm_datos.mat_ubicacion_agregada x
+          WHERE x.fecha_actualizacion > v_wm_anterior));
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_ubi_agregada;
   v_total := v_total + v_conteo;
   CALL bdm_datos.sp_novedades_unload_una(
@@ -451,7 +468,10 @@ BEGIN
   JOIN bdm_datos.mat_info_ubicacion u ON u.id = c.ubicacion_id
   LEFT JOIN bdm_datos.mat_info_basica b ON b.id = u.info_basica
   WHERE u.tipo_identificacion IS NOT NULL AND u.numero_identificacion IS NOT NULL
-    AND (v_modo_efectivo = 'FULL' OR c.fecha_actualizacion > v_wm_anterior);
+    AND (v_modo_efectivo = 'FULL' OR u.info_basica IN (
+          SELECT ux.info_basica FROM bdm_datos.mat_info_contactabilidad cx
+          JOIN bdm_datos.mat_info_ubicacion ux ON ux.id = cx.ubicacion_id
+          WHERE cx.fecha_actualizacion > v_wm_anterior));
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_contact;
   v_total := v_total + v_conteo;
   CALL bdm_datos.sp_novedades_unload_una(
@@ -478,7 +498,10 @@ BEGIN
   JOIN bdm_datos.mat_info_ubicacion u ON u.cod_dw_ubic = p.ubicacion_id
   LEFT JOIN bdm_datos.mat_info_basica b ON b.id = u.info_basica
   WHERE u.tipo_identificacion IS NOT NULL AND u.numero_identificacion IS NOT NULL
-    AND (v_modo_efectivo = 'FULL' OR p.fecha_actualizacion > v_wm_anterior);
+    AND (v_modo_efectivo = 'FULL' OR u.info_basica IN (
+          SELECT ux.info_basica FROM bdm_datos.mat_info_punto_interes px
+          JOIN bdm_datos.mat_info_ubicacion ux ON ux.cod_dw_ubic = px.ubicacion_id
+          WHERE px.fecha_actualizacion > v_wm_anterior));
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_pi;
   v_total := v_total + v_conteo;
   CALL bdm_datos.sp_novedades_unload_una(
