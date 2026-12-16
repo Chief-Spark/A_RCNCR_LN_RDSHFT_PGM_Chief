@@ -321,6 +321,15 @@ BEGIN
   --    El COUNT sale de la staging ANTES del UNLOAD (patron Exportador_GEO).
   -- ==========================================================
 
+  -- pk DE LOS DOMINIOS = DOCUMENTO DE mat_info_basica.
+  --   Las mat_* de ubicacion, actividad y movilidad traen en
+  --   numero_identificacion el cod_pin_persona de EDF, no el documento: con
+  --   esa pk la consulta en linea por cedula/NIT solo encontraba INFO_BASICA
+  --   (visto en DEV: CC#1049140 con ubicaciones y sin info basica). El pk se
+  --   toma del documento de mat_info_basica por el id de la persona. LEFT JOIN
+  --   + COALESCE: ninguna fila se cae, el conteo y el CSV (columnas y orden,
+  --   que son contrato del COPY a Bureau) no cambian; solo cambia el valor de
+  --   la columna pk, que Bureau no usa.
   -- d4 mat_info_basica (1 fila por persona) ------------------
   v_tabla := 'mat_info_basica';
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_info_basica;
@@ -344,10 +353,12 @@ BEGIN
   v_tabla := 'mat_info_ubicacion';
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_info_ubicacion;
   CREATE TABLE bdm_tempo.stg_nov_export_mat_info_ubicacion AS
-  SELECT u.tipo_identificacion || '#' || u.numero_identificacion::VARCHAR AS pk,
+  SELECT COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
+                  u.tipo_identificacion || '#' || u.numero_identificacion::VARCHAR) AS pk,
          'UBICACION#' || u.id::VARCHAR AS sk,
          u.*
   FROM bdm_datos.mat_info_ubicacion u
+  LEFT JOIN bdm_datos.mat_info_basica b ON b.id = u.info_basica
   WHERE u.tipo_identificacion IS NOT NULL AND u.numero_identificacion IS NOT NULL
     AND (v_modo_efectivo = 'FULL' OR u.fecha_actualizacion > v_wm_anterior);
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_ubicacion;
@@ -363,10 +374,12 @@ BEGIN
   v_tabla := 'mat_info_actividad_economica';
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_info_acteco;
   CREATE TABLE bdm_tempo.stg_nov_export_mat_info_acteco AS
-  SELECT a.tipo_identificacion || '#' || a.numero_identificacion::VARCHAR AS pk,
+  SELECT COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
+                  a.tipo_identificacion || '#' || a.numero_identificacion::VARCHAR) AS pk,
          'ACTIVIDAD#' || COALESCE(a.ciiu::VARCHAR, '') AS sk,
          a.*
   FROM bdm_datos.mat_info_actividad_economica a
+  LEFT JOIN bdm_datos.mat_info_basica b ON b.id = a.info_basica_id
   WHERE a.tipo_identificacion IS NOT NULL AND a.numero_identificacion IS NOT NULL
     AND (v_modo_efectivo = 'FULL' OR a.fecha_actualizacion > v_wm_anterior);
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_acteco;
@@ -385,13 +398,15 @@ BEGIN
   v_tabla := 'mat_ubicacion_agregada';
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_ubi_agregada;
   CREATE TABLE bdm_tempo.stg_nov_export_mat_ubi_agregada AS
-  SELECT ag.tipo_identificacion || '#' || ag.numero_identificacion::VARCHAR AS pk,
+  SELECT COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
+                  ag.tipo_identificacion || '#' || ag.numero_identificacion::VARCHAR) AS pk,
          'UBIC_AGREGADA#' || COALESCE(ag.ubicacion_codigodane, '') || '#'
            || COALESCE(ag.ubicacion_ciudad, '') || '#'
            || COALESCE(ag.ubicacion_departamento, '') || '#'
            || COALESCE(ag.ubicacion_dato, '') AS sk,
          ag.*
   FROM bdm_datos.mat_ubicacion_agregada ag
+  LEFT JOIN bdm_datos.mat_info_basica b ON b.id = ag.info_basica
   WHERE ag.tipo_identificacion IS NOT NULL AND ag.numero_identificacion IS NOT NULL
     AND (v_modo_efectivo = 'FULL' OR ag.fecha_actualizacion > v_wm_anterior);
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_ubi_agregada;
@@ -409,13 +424,15 @@ BEGIN
   v_tabla := 'mat_info_contactabilidad';
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_info_contact;
   CREATE TABLE bdm_tempo.stg_nov_export_mat_info_contact AS
-  SELECT u.tipo_identificacion || '#' || u.numero_identificacion::VARCHAR AS pk,
+  SELECT COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
+                  u.tipo_identificacion || '#' || u.numero_identificacion::VARCHAR) AS pk,
          'CONTACTABILIDAD#' || c.ubicacion_id::VARCHAR AS sk,
          u.tipo_identificacion,
          u.numero_identificacion,
          c.*
   FROM bdm_datos.mat_info_contactabilidad c
   JOIN bdm_datos.mat_info_ubicacion u ON u.id = c.ubicacion_id
+  LEFT JOIN bdm_datos.mat_info_basica b ON b.id = u.info_basica
   WHERE u.tipo_identificacion IS NOT NULL AND u.numero_identificacion IS NOT NULL
     AND (v_modo_efectivo = 'FULL' OR c.fecha_actualizacion > v_wm_anterior);
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_contact;
@@ -434,13 +451,15 @@ BEGIN
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_info_pi;
   CREATE TABLE bdm_tempo.stg_nov_export_mat_info_pi AS
   SELECT DISTINCT
-         u.tipo_identificacion || '#' || u.numero_identificacion::VARCHAR AS pk,
+         COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
+                  u.tipo_identificacion || '#' || u.numero_identificacion::VARCHAR) AS pk,
          'PUNTO_INTERES#' || p.ubicacion_id::VARCHAR || '#' || p.id::VARCHAR AS sk,
          u.tipo_identificacion,
          u.numero_identificacion,
          p.*
   FROM bdm_datos.mat_info_punto_interes p
   JOIN bdm_datos.mat_info_ubicacion u ON u.cod_dw_ubic = p.ubicacion_id
+  LEFT JOIN bdm_datos.mat_info_basica b ON b.id = u.info_basica
   WHERE u.tipo_identificacion IS NOT NULL AND u.numero_identificacion IS NOT NULL
     AND (v_modo_efectivo = 'FULL' OR p.fecha_actualizacion > v_wm_anterior);
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_pi;
@@ -456,10 +475,12 @@ BEGIN
   v_tabla := 'mat_info_movilidad';
   DROP TABLE IF EXISTS bdm_tempo.stg_nov_export_mat_info_movilidad;
   CREATE TABLE bdm_tempo.stg_nov_export_mat_info_movilidad AS
-  SELECT m.tipo_identificacion || '#' || m.numero_identificacion::VARCHAR AS pk,
+  SELECT COALESCE(b.tipo_identificacion || '#' || b.numero_identificacion::VARCHAR,
+                  m.tipo_identificacion || '#' || m.numero_identificacion::VARCHAR) AS pk,
          'MOVILIDAD#' || m.id::VARCHAR AS sk,
          m.*
   FROM bdm_datos.mat_info_movilidad m
+  LEFT JOIN bdm_datos.mat_info_basica b ON b.id = m.info_basica_id
   WHERE m.tipo_identificacion IS NOT NULL AND m.numero_identificacion IS NOT NULL;
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_movilidad;
   v_total := v_total + v_conteo;
