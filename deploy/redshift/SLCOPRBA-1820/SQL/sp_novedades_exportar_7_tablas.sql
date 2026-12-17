@@ -91,7 +91,7 @@ CREATE OR REPLACE PROCEDURE bdm_datos.sp_novedades_exportar_7_tablas(
     in_nit_suscriptor  VARCHAR,   -- no se usa; parte de la firma del Framework
     in_path_archivo    VARCHAR,   -- no se usa; parte de la firma del Framework
     in_nemotecnico     VARCHAR,   -- MNEMOTECNICO -> MODO via fw_resolver_param
-    in_id_facturacion  VARCHAR,   -- LOTE (no usado por el export; parte de firma)
+    in_id_facturacion  VARCHAR,   -- LOTE: viaja en el CTL ("lote") y da nombre a la tabla FULL de DynamoDB
     in_fecha_ejecucion VARCHAR    -- FECHA 'YYMM' (no usada por el export)
 )
 NONATOMIC
@@ -134,6 +134,7 @@ DECLARE
   -- Acumulador del arreglo "dominios" del CTL final
   v_dominios      VARCHAR(MAX);
   v_json          VARCHAR(MAX);
+  v_lote          VARCHAR(100);   -- lote del .val saneado para nombre de tabla DynamoDB
   v_ts_iso        VARCHAR(32);
   v_msg           VARCHAR(600);
 BEGIN
@@ -519,9 +520,14 @@ BEGIN
   --    la regla de EventBridge debe aceptarlo.
   -- ==========================================================
   v_ts_iso := TO_CHAR(SYSDATE AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"');
+  -- lote: solo [0-9A-Za-z_.-] (caracteres validos en un nombre de tabla de
+  -- DynamoDB). La SFN Update RecMaster nombra la tabla FULL
+  -- reconocer_master_<lote>_<modo>; si viene vacio usa el run_id.
+  v_lote := LEFT(REGEXP_REPLACE(COALESCE(TRIM(in_id_facturacion), ''), '[^0-9A-Za-z_.-]', ''), 100);
   v_json :=
        '{'
     || '"run_id":"'     || v_run_id     || '",'
+    || '"lote":"'       || v_lote       || '",'
     || '"tipo_carga":"' || v_modo_efectivo || '",'
     || '"fecha_fin":"'  || v_ts_iso     || '",'
     || '"dominios":['   || v_dominios   || ']'
