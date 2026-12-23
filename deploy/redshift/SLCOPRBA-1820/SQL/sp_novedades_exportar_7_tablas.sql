@@ -81,6 +81,10 @@
 --   salida -- un FULL periodico que reconcilie, o un tombstone en el CTL -- es
 --   decision del equipo que consume el bucket.
 --
+-- LLAVES REPETIDAS (2026-12-23): antes de cada UNLOAD, sp_novedades_export_depurar
+--   deja una fila por (pk, sk) y aparta las demas en nov_export_descartes. AVISA,
+--   NO DETIENE: el estado sigue 'completado' y el aviso va en ultimo_error.
+--
 -- pk = 'SUJ#' || tipo || '#' || numero, con el documento de mat_info_basica.
 -- sk = segun el HLD (ver bloque LLAVES en el paso 4). Filas sin tipo/numero
 -- se EXCLUYEN.
@@ -130,6 +134,7 @@ DECLARE
   v_inner         VARCHAR(MAX);   -- SELECT interno del UNLOAD
   v_sql           VARCHAR(MAX);   -- texto del UNLOAD / del CTL
   v_conteo        BIGINT;
+  v_descartes     BIGINT  := 0;   -- filas apartadas por llave repetida (aviso, no error)
 
   -- Acumulador del arreglo "dominios" del CTL final
   v_dominios      VARCHAR(MAX);
@@ -355,6 +360,7 @@ BEGIN
   FROM bdm_datos.mat_info_basica b
   WHERE b.tipo_identificacion IS NOT NULL AND b.numero_identificacion IS NOT NULL
     AND (v_modo_efectivo = 'FULL' OR b.fecha_actualizacion > v_wm_anterior);
+  CALL bdm_datos.sp_novedades_export_depurar('bdm_tempo.stg_nov_export_mat_info_basica', v_tabla, v_run_id);
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_basica;
   v_total := v_total + v_conteo;
   CALL bdm_datos.sp_novedades_unload_una(
@@ -377,6 +383,7 @@ BEGIN
   LEFT JOIN bdm_datos.mat_info_basica b ON b.id = u.info_basica
   WHERE u.tipo_identificacion IS NOT NULL AND u.numero_identificacion IS NOT NULL
     AND (v_modo_efectivo = 'FULL' OR u.fecha_actualizacion > v_wm_anterior);
+  CALL bdm_datos.sp_novedades_export_depurar('bdm_tempo.stg_nov_export_mat_info_ubicacion', v_tabla, v_run_id);
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_ubicacion;
   v_total := v_total + v_conteo;
   CALL bdm_datos.sp_novedades_unload_una(
@@ -398,6 +405,7 @@ BEGIN
   LEFT JOIN bdm_datos.mat_info_basica b ON b.id = a.info_basica_id
   WHERE a.tipo_identificacion IS NOT NULL AND a.numero_identificacion IS NOT NULL
     AND (v_modo_efectivo = 'FULL' OR a.fecha_actualizacion > v_wm_anterior);
+  CALL bdm_datos.sp_novedades_export_depurar('bdm_tempo.stg_nov_export_mat_info_acteco', v_tabla, v_run_id);
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_acteco;
   v_total := v_total + v_conteo;
   CALL bdm_datos.sp_novedades_unload_una(
@@ -427,6 +435,7 @@ BEGIN
   LEFT JOIN bdm_datos.mat_info_basica b ON b.id = ag.info_basica
   WHERE ag.tipo_identificacion IS NOT NULL AND ag.numero_identificacion IS NOT NULL
     AND (v_modo_efectivo = 'FULL' OR ag.fecha_actualizacion > v_wm_anterior);
+  CALL bdm_datos.sp_novedades_export_depurar('bdm_tempo.stg_nov_export_mat_ubi_agregada', v_tabla, v_run_id);
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_ubi_agregada;
   v_total := v_total + v_conteo;
   CALL bdm_datos.sp_novedades_unload_una(
@@ -456,6 +465,7 @@ BEGIN
   LEFT JOIN bdm_datos.mat_info_basica b ON b.id = u.info_basica
   WHERE u.tipo_identificacion IS NOT NULL AND u.numero_identificacion IS NOT NULL
     AND (v_modo_efectivo = 'FULL' OR c.fecha_actualizacion > v_wm_anterior);
+  CALL bdm_datos.sp_novedades_export_depurar('bdm_tempo.stg_nov_export_mat_info_contact', v_tabla, v_run_id);
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_contact;
   v_total := v_total + v_conteo;
   CALL bdm_datos.sp_novedades_unload_una(
@@ -483,6 +493,7 @@ BEGIN
   LEFT JOIN bdm_datos.mat_info_basica b ON b.id = u.info_basica
   WHERE u.tipo_identificacion IS NOT NULL AND u.numero_identificacion IS NOT NULL
     AND (v_modo_efectivo = 'FULL' OR p.fecha_actualizacion > v_wm_anterior);
+  CALL bdm_datos.sp_novedades_export_depurar('bdm_tempo.stg_nov_export_mat_info_pi', v_tabla, v_run_id);
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_pi;
   v_total := v_total + v_conteo;
   CALL bdm_datos.sp_novedades_unload_una(
@@ -503,6 +514,7 @@ BEGIN
   FROM bdm_datos.mat_info_movilidad m
   LEFT JOIN bdm_datos.mat_info_basica b ON b.id = m.info_basica_id
   WHERE m.tipo_identificacion IS NOT NULL AND m.numero_identificacion IS NOT NULL;
+  CALL bdm_datos.sp_novedades_export_depurar('bdm_tempo.stg_nov_export_mat_info_movilidad', v_tabla, v_run_id);
   SELECT COUNT(*) INTO v_conteo FROM bdm_tempo.stg_nov_export_mat_info_movilidad;
   v_total := v_total + v_conteo;
   CALL bdm_datos.sp_novedades_unload_una(
@@ -548,15 +560,31 @@ BEGIN
     || 'REGION ''' || v_region || '''';
   EXECUTE v_sql;
 
+  -- AVISO de llaves repetidas: no cambia el estado. Queda en ultimo_error
+  -- de una corrida 'completado' (sin tocar el DDL de control) y el detalle
+  -- por llave en bdm_datos.nov_export_descartes.
+  SELECT COALESCE(SUM(descartadas), 0) INTO v_descartes
+    FROM bdm_datos.nov_export_descartes
+   WHERE run_id = v_run_id;
+
   UPDATE bdm_datos.nov_export_control
   SET estado          = 'completado',
       registros_total = v_total,
       watermark_nuevo = v_wm_nuevo,
+      ultimo_error    = CASE WHEN v_descartes > 0
+                             THEN 'AVISO: ' || v_descartes::VARCHAR
+                                  || ' filas con llave pk/sk repetida apartadas; ver bdm_datos.nov_export_descartes'
+                        END,
       fecha_fin       = GETDATE()
   WHERE run_id = v_run_id;
 
   v_msg := 'sp_novedades_exportar_7_tablas OK run_id=' || v_run_id || ' ambiente=' || v_ambiente;
   RAISE INFO '%', v_msg;
+  IF v_descartes > 0 THEN
+    v_msg := 'sp_novedades_exportar_7_tablas AVISO run_id=' || v_run_id || ': '
+          || v_descartes::VARCHAR || ' filas con llave repetida apartadas (bdm_datos.nov_export_descartes)';
+    RAISE WARNING '%', v_msg;
+  END IF;
 
 EXCEPTION WHEN OTHERS THEN
   -- Marcar la corrida como fallida (no bloquea la siguiente) y propagar.
